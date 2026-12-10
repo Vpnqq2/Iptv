@@ -1,136 +1,234 @@
-name: Build Android APK
+name: Build APK (from ZIP)
+
+# The repository only has to contain the project as a .zip file (e.g. SSH-Plus.zip).
+# The workflow finds the zip, unzips it, locates the Gradle project inside and builds the APK.
+# If the repository holds the project as normal files instead, it builds that.
 
 on:
-  workflow_dispatch:
   push:
-    branches: ["main", "master"]
     paths:
-      - "**"
-      - ".github/workflows/build-apk.yml"
+      - '**/*.zip'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Build type'
+        type: choice
+        options:
+          - release
+          - debug
+        default: release
+      zip_path:
+        description: 'Path of the zip inside the repo (leave empty = newest zip)'
+        required: false
+        default: ''
+      create_release:
+        description: 'Also publish the APK as a GitHub Release'
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: build-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VARIANT: ${{ inputs.variant || 'release' }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Locate and Extract Android Project
-        id: project
+      # ------------------------------------------------------------------ 1. find + unzip
+      - name: Locate and extract the project zip
+        id: src
         shell: bash
+        env:
+          ZIP_INPUT: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
-
-          settings_file="$(find . -maxdepth 8 -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path './.github-workspace/*' \
-            -print -quit)"
-
-          if [[ -z "$settings_file" ]]; then
-            zip_file="$(find . -maxdepth 5 -type f \
-              -iname '*.zip' \
-              -not -path './.github-workspace/*' \
-              -print -quit)"
-
-            if [[ -z "$zip_file" ]]; then
-              echo "::error::No Android project or ZIP file found."
-              exit 1
-            fi
-
-            echo "Found ZIP: $zip_file"
-
-            mkdir -p .github-workspace/project
-            unzip -oq "$zip_file" -d .github-workspace/project
-
-            settings_file="$(find .github-workspace/project -maxdepth 10 \
-              -type f \
-              \( -name settings.gradle -o -name settings.gradle.kts \) \
-              -print -quit)"
+          ZIP=""
+          if [ -n "${ZIP_INPUT:-}" ]; then
+            ZIP="$ZIP_INPUT"
+          else
+            # the zip that was committed most recently
+            best=-1
+            while IFS= read -r -d '' f; do
+              t=$(git log -1 --format=%ct -- "$f" 2>/dev/null || true)
+              t=${t:-0}
+              if [ "$t" -ge "$best" ]; then best=$t; ZIP="$f"; fi
+            done < <(git ls-files -z '*.zip')
           fi
 
-          if [[ -z "$settings_file" ]]; then
-            echo "::error::Could not find settings.gradle or settings.gradle.kts."
-            echo "Check that your ZIP contains the Android Gradle project."
+          if [ -n "$ZIP" ]; then
+            [ -f "$ZIP" ] || { echo "::error::Zip not found: $ZIP"; exit 1; }
+            echo "Using zip: $ZIP"
+            DEST="$RUNNER_TEMP/src"
+            rm -rf "$DEST"; mkdir -p "$DEST"
+            unzip -q -o "$ZIP" -d "$DEST" -x '__MACOSX/*' '*/.DS_Store' || [ $? -eq 1 ]   # 1 = warnings only
+            SEARCH="$DEST"
+          else
+            echo "No zip in the repository; looking for a Gradle project in the repo itself"
+            SEARCH="$GITHUB_WORKSPACE"
+          fi
+
+          # shallowest folder that contains settings.gradle(.kts)
+          SETTINGS=$(find "$SEARCH" -maxdepth 5 \( -name settings.gradle.kts -o -name settings.gradle \) \
+                       -not -path '*/__MACOSX/*' -not -path '*/.git/*' -printf '%d %p\n' | sort -n | head -1 | cut -d' ' -f2-)
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::No settings.gradle(.kts) found - is the zip really an Android/Gradle project?"
             exit 1
           fi
+          ROOT=$(dirname "$SETTINGS")
+          echo "Project root: $ROOT"
+          echo "root=$ROOT" >> "$GITHUB_OUTPUT"
 
-          project_dir="$(dirname "$settings_file")"
-          project_dir="$(realpath "$project_dir")"
+      # ------------------------------------------------------------------ 2. toolchain
+      - name: Read Gradle version from the project
+        id: gv
+        shell: bash
+        env:
+          ROOT: ${{ steps.src.outputs.root }}
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's#.*gradle-\([0-9][0-9.]*\)-\(bin\|all\)\.zip.*#\1#p' "$ROOT/gradle/wrapper/gradle-wrapper.properties" 2>/dev/null | head -1 || true)
+          echo "version=${v:-9.3.1}" >> "$GITHUB_OUTPUT"
+          echo "Gradle ${v:-9.3.1}"
 
-          echo "Android project directory: $project_dir"
-          echo "dir=$project_dir" >> "$GITHUB_OUTPUT"
-
-          ls -la "$project_dir"
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - name: Set up JDK
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '21'
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK (accepts licenses)
         uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK Licenses
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.gv.outputs.version }}
+
+      # ------------------------------------------------------------------ 3. signing + optional secrets
+      - name: Prepare signing and optional secrets
         shell: bash
+        env:
+          ROOT: ${{ steps.src.outputs.root }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD_SECRET: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD_SECRET: ${{ secrets.KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
+          ADMOB_INTERSTITIAL_ID: ${{ secrets.ADMOB_INTERSTITIAL_ID }}
         run: |
           set -euo pipefail
 
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
-            -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
-
-          if [[ -z "$SDKMANAGER" ]]; then
-            echo "::error::Android SDK sdkmanager not found."
-            exit 1
+          # debug keystore (the project's build file expects ROOT/debug.keystore)
+          if [ ! -f "$ROOT/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$ROOT/debug.keystore" -storepass android -alias androiddebugkey \
+              -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
           fi
 
-          echo "Using sdkmanager: $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses
+          # release keystore: from secrets, otherwise a throw-away one
+          if [ "$VARIANT" = "release" ]; then
+            if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${STORE_PASSWORD_SECRET:-}" ] && [ -n "${KEY_PASSWORD_SECRET:-}" ]; then
+              echo "$KEYSTORE_BASE64" | base64 -d > "$ROOT/my-upload-key.jks"
+              echo "STORE_PASSWORD=$STORE_PASSWORD_SECRET" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=$KEY_PASSWORD_SECRET" >> "$GITHUB_ENV"
+              echo "SIGNING_NOTE=Signed with your release key (secrets)." >> "$GITHUB_ENV"
+            else
+              PASS=$(openssl rand -hex 16)
+              echo "::add-mask::$PASS"
+              rm -f "$ROOT/my-upload-key.jks"
+              keytool -genkeypair -keystore "$ROOT/my-upload-key.jks" -storepass "$PASS" -alias upload \
+                -keypass "$PASS" -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=SSH Plus,O=SSH Plus,C=US" >/dev/null 2>&1
+              echo "STORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
+              echo "SIGNING_NOTE=WARNING: signed with a temporary key (no KEYSTORE_BASE64 secret). Every build has a different signature, so it cannot update a previously installed build." >> "$GITHUB_ENV"
+              echo "::warning::No release keystore secrets - using a temporary key. Add KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets for a stable signature."
+            fi
+            echo "KEYSTORE_PATH=$ROOT/my-upload-key.jks" >> "$GITHUB_ENV"
+          fi
 
-      - name: Verify Gradle Wrapper
+          # optional: Firebase + AdMob (only exported when set, an empty value would override the defaults)
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > "$ROOT/app/google-services.json"
+          fi
+          [ -n "${ADMOB_APP_ID:-}" ] && echo "ORG_GRADLE_PROJECT_ADMOB_APP_ID=$ADMOB_APP_ID" >> "$GITHUB_ENV" || true
+          [ -n "${ADMOB_BANNER_ID:-}" ] && echo "ORG_GRADLE_PROJECT_ADMOB_BANNER_ID=$ADMOB_BANNER_ID" >> "$GITHUB_ENV" || true
+          [ -n "${ADMOB_INTERSTITIAL_ID:-}" ] && echo "ORG_GRADLE_PROJECT_ADMOB_INTERSTITIAL_ID=$ADMOB_INTERSTITIAL_ID" >> "$GITHUB_ENV" || true
+
+      # ------------------------------------------------------------------ 4. build
+      - name: Build APK
         shell: bash
+        working-directory: ${{ steps.src.outputs.root }}
         run: |
           set -euo pipefail
+          TASK="assemble$(tr '[:lower:]' '[:upper:]' <<< "${VARIANT:0:1}")${VARIANT:1}"
+          echo "Running: gradle $TASK"
+          gradle "$TASK" --stacktrace
 
-          project_dir="${{ steps.project.outputs.dir }}"
-
-          if [[ ! -f "$project_dir/gradlew" ]]; then
-            echo "::error::gradlew is missing from the project."
-            exit 1
-          fi
-
-          if [[ ! -f "$project_dir/gradle/wrapper/gradle-wrapper.properties" ]]; then
-            echo "::error::gradle-wrapper.properties is missing."
-            exit 1
-          fi
-
-          chmod +x "$project_dir/gradlew"
-
-      - name: Build Debug APK
+      - name: Collect the APK
+        id: apk
         shell: bash
+        env:
+          ROOT: ${{ steps.src.outputs.root }}
         run: |
           set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          shopt -s nullglob
+          files=("$ROOT"/app/build/outputs/apk/"$VARIANT"/*.apk)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No APK was produced in app/build/outputs/apk/$VARIANT"
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            cp "$f" "$GITHUB_WORKSPACE/out/SSH-Plus-$VARIANT.apk"
+          done
+          {
+            echo "### SSH Plus APK ($VARIANT)"
+            echo ""
+            echo "${SIGNING_NOTE:-Debug build signed with the debug key.}"
+            echo ""
+            echo '```'
+            (cd "$GITHUB_WORKSPACE/out" && ls -l *.apk && sha256sum *.apk)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          project_dir="${{ steps.project.outputs.dir }}"
-          cd "$project_dir"
-
-          ./gradlew --no-daemon --stacktrace assembleDebug
-
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: android-debug-apk
-          path: "${{ steps.project.outputs.dir }}/**/build/outputs/apk/**/*.apk"
+          name: SSH-Plus-${{ env.VARIANT }}-apk
+          path: out/*.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish GitHub Release (optional)
+        if: ${{ inputs.create_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: SSH Plus build #${{ github.run_number }}
+          files: out/*.apk
+
+      - name: Upload build reports (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            ${{ steps.src.outputs.root }}/app/build/reports/**
+            ${{ steps.src.outputs.root }}/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 7
