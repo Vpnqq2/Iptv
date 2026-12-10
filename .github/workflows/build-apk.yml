@@ -109,8 +109,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK (accepts licenses)
-        uses: android-actions/setup-android@v3
+      # The runner already has the Android SDK; only the licenses must be accepted so Gradle can
+      # download the platform/build-tools it needs (compileSdk 36.1).
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          echo "Using $SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
