@@ -180,18 +180,14 @@ jobs:
           def endpoint_of(uri, protocol):
               try:
                   parsed = urlsplit(uri)
-
                   if protocol == "ss":
                       body = uri[5:].split("#", 1)[0].partition("?")[0]
-
-                      # SIP002 format: ss://method:password@host:port
                       try:
                           if parsed.hostname and parsed.port:
                               return norm_host(parsed.hostname), parsed.port
                       except ValueError:
                           pass
 
-                      # Legacy base64 format: ss://base64(method:password@host:port)
                       if "@" in parsed.netloc:
                           hostport = parsed.netloc.rsplit("@", 1)[1]
                       else:
@@ -231,17 +227,10 @@ jobs:
               protocol = protocol_of(uri)
               if not protocol:
                   return None
-
               transport = transport_of(uri, protocol)
               host, port = endpoint_of(uri, protocol)
-
-              if not transport or not host:
+              if not transport or not host or port != 80:
                   return None
-
-              # Strict rule: every supported protocol must explicitly use port 80.
-              if port != 80:
-                  return None
-
               return {
                   "protocol": protocol,
                   "transport": transport,
@@ -255,7 +244,6 @@ jobs:
           candidates = []
           seen_configs = set()
 
-          # Old entries are re-read, but non-80 entries are discarded.
           if os.path.exists("services.json"):
               try:
                   with open("services.json", encoding="utf-8") as f:
@@ -264,11 +252,7 @@ jobs:
                       for entry in old_services:
                           if not isinstance(entry, dict):
                               continue
-                          item = make_item(
-                              entry.get("config", ""),
-                              entry.get("countryCode", "xx"),
-                              True
-                          )
+                          item = make_item(entry.get("config", ""), entry.get("countryCode", "xx"), True)
                           if item and item["config"] not in seen_configs:
                               candidates.append(item)
                               seen_configs.add(item["config"])
@@ -291,7 +275,6 @@ jobs:
                   seen_configs.add(item["config"])
                   pools[item["transport"]].append(item)
 
-          # Queue every new port-80 candidate; no sampling limits.
           for transport in TRANSPORTS:
               items = pools[transport]
               random.shuffle(items)
@@ -527,7 +510,6 @@ jobs:
           started = time.time()
 
           def test_once(idx, item, attempt):
-              # Defensive check: never test a non-80 candidate.
               if item.get("port") != 80:
                   return None, "wrong-port", "candidate port is not 80"
 
@@ -640,39 +622,28 @@ jobs:
           for p,h,r,e in failures:
               print(f"FAILED {p} {h}: {r} {e}")
 
-          # Keep every verified old and new candidate.
-          # No protocol or transport limits. Reject duplicate hosts/configs.
-          def priority(item):
-              return (item["latency"],item["host"],item["config"])
-
+          # Keep every verified working server.
+          # Deduplicate only identical config strings; different configs on
+          # the same IP are allowed, including across different protocols.
           all_working = working_old + working_new
-          all_working.sort(key=priority)
+          all_working.sort(
+              key=lambda item: (item["latency"], item["host"], item["config"])
+          )
 
           selected = []
-          seen_hosts = set()
           seen_configs = set()
 
-          def add(item):
-              host = item["host"]
-              config = item["config"]
-              if host in seen_hosts or config in seen_configs:
-                  return False
-              selected.append(item)
-              seen_hosts.add(host)
-              seen_configs.add(config)
-              return True
-
           for item in all_working:
-              add(item)
+              config = item["config"]
+              if config in seen_configs:
+                  continue
+              selected.append(item)
+              seen_configs.add(config)
 
           print(f"Selected all unique working servers: {len(selected)}")
 
           if any(item.get("port") != 80 for item in selected):
               raise SystemExit("Internal error: non-80 candidate reached final selection.")
-
-          hosts = [x["host"] for x in selected]
-          if len(hosts) != len(set(hosts)):
-              raise SystemExit("Internal error: duplicate host detected in final selection.")
 
           counters = {}
           output = []
@@ -697,7 +668,7 @@ jobs:
 
           print(f"Old verified entries retained: {len(working_old)}")
           print(f"New verified entries added: {len(working_new)}")
-          print(f"Final verified unique-host servers: {len(output)}")
+          print(f"Final verified unique-config servers: {len(output)}")
           print("Final protocol distribution:")
           for protocol in ("vless", "trojan", "ss", "hysteria2"):
               count = sum(1 for x in selected if x["protocol"] == protocol)
@@ -714,7 +685,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import base64, ipaddress, json
+          import base64, json
           from urllib.parse import urlsplit
 
           with open("services.json",encoding="utf-8") as f:
@@ -723,7 +694,6 @@ jobs:
           if not isinstance(data,list) or not data:
               raise SystemExit("services.json must be a non-empty JSON array.")
 
-          hosts = set()
           configs = set()
 
           for index,item in enumerate(data):
@@ -740,7 +710,6 @@ jobs:
               if scheme == "ss":
                   body = config[5:].split("#",1)[0].partition("?")[0]
                   parsed = urlsplit(config)
-
                   try:
                       if parsed.hostname and parsed.port:
                           host, port = parsed.hostname, parsed.port
@@ -755,7 +724,6 @@ jobs:
                               if "@" not in decoded:
                                   raise SystemExit(f"Invalid Shadowsocks entry {index}.")
                               hostport = decoded.rsplit("@",1)[1]
-
                           endpoint = urlsplit("dummy://" + hostport)
                           host, port = endpoint.hostname, endpoint.port
                   except Exception as e:
@@ -766,23 +734,12 @@ jobs:
 
               if not host:
                   raise SystemExit(f"Could not determine server host for entry {index}.")
-
               if port != 80:
                   raise SystemExit(
                       f"Invalid port at index {index}: {port}. Only port 80 is allowed."
                   )
 
-              host = host.strip("[]").rstrip(".").lower()
-              try:
-                  normalized = str(ipaddress.ip_address(host))
-              except ValueError:
-                  normalized = host
-
-              if normalized in hosts:
-                  raise SystemExit(f"Duplicate server host/IP detected: {normalized}")
-              hosts.add(normalized)
-
-          print(f"Validated {len(data)} entries: all use port 80, with unique configs and hosts.")
+          print(f"Validated {len(data)} entries: all use port 80 and configs are unique.")
           PY
 
       - name: Record successful update time
