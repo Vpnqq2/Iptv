@@ -16,3 +16,11 @@
 @media(max-width:1050px){.hero-banner{min-height:260px;padding:30px 26px}}
 @media(max-width:760px){.hero-banner{min-height:260px;padding:25px 20px;background-position:58% center;border-radius:12px}.hero-banner:before{background:linear-gradient(90deg,rgba(5,16,37,.97) 0%,rgba(5,18,43,.88) 53%,rgba(5,20,48,.25) 100%)}.hero-content{max-width:78%}.hero-banner h1{font-size:30px;letter-spacing:-1.2px}.hero-banner .intro-copy{font-size:10px;line-height:1.65;max-width:290px}.hero-cta{margin-top:17px;padding:10px 13px;font-size:10px}}
 @media(max-width:390px){.hero-banner{min-height:245px;padding:21px 15px}.hero-content{max-width:83%}.hero-banner h1{font-size:27px}.hero-banner .intro-copy{font-size:9px}}
+
+/* Custom protocol artwork */
+.protocol-card-icon.protocol-art{display:block;flex:0 0 42px;width:42px;height:42px;object-fit:cover;border-radius:9px;box-shadow:0 2px 7px rgba(20,45,80,.12)}
+.protocol-nav-icon{width:22px;height:22px;object-fit:cover;border-radius:5px;flex:0 0 22px}
+.protocol-card:hover .protocol-art{transform:scale(1.04);transition:transform .18s ease}
+.protocol-pill{display:inline-flex;align-items:center;gap:5px}
+.protocol-pill img{width:15px;height:15px;object-fit:cover;border-radius:3px}
+@media(max-width:760px){.protocol-card-icon.protocol-art{width:29px;height:29px;flex-basis:29px;border-radius:6px}.protocol-nav-icon{width:20px;height:20px;flex-basis:20px}}
