@@ -22,6 +22,5 @@ The page does not invent server counts. If the feed is missing or invalid, it di
 ## AdSense checklist
 1. Edit `ads.js`: set `PUB_ID` and your ad unit IDs (`data-slot`).
 2. Put `ads.txt` (with your real pub ID) at the domain root.
-3. Replace `your-email@example.com` in `contact.html`.
 4. Use a custom domain; AdSense generally does not approve github.io subpaths.
 5. Update the `BASE` URL in `sitemap.xml`, `robots.txt` and canonical tags if your address differs.
