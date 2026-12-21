@@ -2,11 +2,11 @@ name: Update Mixed VPN Servers
 
 on:
   schedule:
-    - cron: "45 * * * *"
+    - cron: "0 */6 * * *"
   workflow_dispatch:
     inputs:
       force:
-        description: "Ignore the 48-hour interval"
+        description: "Ignore the minimum interval"
         type: boolean
         default: true
 
@@ -20,7 +20,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
 
     steps:
       - name: Checkout repository
@@ -28,11 +28,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check 48-hour interval
+      - name: Check update interval
         id: interval
         shell: bash
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+          # 0 = run on every schedule tick (no waiting period). Set e.g. "12" to wait 12 hours.
+          MIN_HOURS: "0"
         run: |
           python - <<'PY'
           from datetime import datetime, timezone, timedelta
@@ -41,24 +43,25 @@ jobs:
 
           stamp = Path(".github/server-update-last-success.txt")
           now = datetime.now(timezone.utc)
+          min_hours = float(os.environ.get("MIN_HOURS", "0"))
           run_update = True
 
-          if stamp.exists():
+          if stamp.exists() and min_hours > 0:
               raw = stamp.read_text(encoding="utf-8").strip()
               try:
                   previous = datetime.fromisoformat(raw.replace("Z", "+00:00"))
                   if previous.tzinfo is None:
                       previous = previous.replace(tzinfo=timezone.utc)
                   elapsed = now - previous.astimezone(timezone.utc)
-                  run_update = elapsed >= timedelta(hours=48)
+                  run_update = elapsed >= timedelta(hours=min_hours)
                   print(f"Last successful update: {previous.isoformat()}")
                   print(f"Elapsed: {elapsed}")
-                  print("Starting update." if run_update else "Less than 48 hours. Skipping.")
+                  print("Starting update." if run_update else f"Less than {min_hours} hours. Skipping.")
               except ValueError:
                   print("Invalid timestamp. Starting update.")
                   run_update = True
           else:
-              print("No previous timestamp. Starting update.")
+              print("No waiting period configured. Starting update.")
 
           if os.environ.get("FORCE") == "true":
               print("Manual force enabled.")
@@ -121,7 +124,7 @@ jobs:
             /usr/local/bin/sing-box
           sing-box version
 
-      - name: Collect old and new candidates (PORT 80 ONLY)
+      - name: Collect old and new candidates
         if: steps.interval.outputs.should_run == 'true'
         shell: bash
         run: |
@@ -177,33 +180,28 @@ jobs:
               except ValueError:
                   return host.lower()
 
-          def endpoint_of(uri, protocol):
+          def ss_host(uri):
               try:
-                  parsed = urlsplit(uri)
-                  if protocol == "ss":
-                      body = uri[5:].split("#", 1)[0].partition("?")[0]
-                      try:
-                          if parsed.hostname and parsed.port:
-                              return norm_host(parsed.hostname), parsed.port
-                      except ValueError:
-                          pass
-
-                      if "@" in parsed.netloc:
-                          hostport = parsed.netloc.rsplit("@", 1)[1]
-                      else:
-                          encoded = body.rstrip("/")
-                          encoded += "=" * (-len(encoded) % 4)
-                          decoded = base64.urlsafe_b64decode(encoded).decode("utf-8", "ignore")
-                          if "@" not in decoded:
-                              return None, None
-                          hostport = decoded.rsplit("@", 1)[1]
-
-                      endpoint = urlsplit("dummy://" + hostport)
-                      return norm_host(endpoint.hostname), endpoint.port
-
-                  return norm_host(parsed.hostname), parsed.port
+                  p = urlsplit(uri)
+                  if p.hostname:
+                      return p.hostname
+                  encoded = p.netloc.split("@", 1)[0]
+                  if "@" not in p.netloc:
+                      return None
+                  encoded += "=" * (-len(encoded) % 4)
+                  decoded = base64.urlsafe_b64decode(encoded).decode("utf-8", "ignore")
+                  endpoint = decoded.rsplit("@", 1)[-1]
+                  return endpoint.rsplit(":", 1)[0] if ":" in endpoint else None
               except Exception:
-                  return None, None
+                  return None
+
+          def host_of(uri, protocol):
+              if protocol == "ss":
+                  return norm_host(ss_host(uri))
+              try:
+                  return norm_host(urlsplit(uri).hostname)
+              except Exception:
+                  return None
 
           def transport_of(uri, protocol):
               if protocol == "hysteria2":
@@ -228,8 +226,8 @@ jobs:
               if not protocol:
                   return None
               transport = transport_of(uri, protocol)
-              host, port = endpoint_of(uri, protocol)
-              if not transport or not host or port != 80:
+              host = host_of(uri, protocol)
+              if not transport or not host:
                   return None
               return {
                   "protocol": protocol,
@@ -237,13 +235,13 @@ jobs:
                   "config": uri,
                   "countryCode": (country or "xx").lower(),
                   "host": host,
-                  "port": port,
                   "is_old": bool(is_old)
               }
 
           candidates = []
           seen_configs = set()
 
+          # Load old entries first; they will be tested again.
           if os.path.exists("services.json"):
               try:
                   with open("services.json", encoding="utf-8") as f:
@@ -252,11 +250,15 @@ jobs:
                       for entry in old_services:
                           if not isinstance(entry, dict):
                               continue
-                          item = make_item(entry.get("config", ""), entry.get("countryCode", "xx"), True)
+                          item = make_item(
+                              entry.get("config", ""),
+                              entry.get("countryCode", "xx"),
+                              True
+                          )
                           if item and item["config"] not in seen_configs:
                               candidates.append(item)
                               seen_configs.add(item["config"])
-                  print(f"Loaded {sum(1 for x in candidates if x['is_old'])} old port-80 entries.")
+                  print(f"Loaded {sum(1 for x in candidates if x['is_old'])} old entries.")
               except Exception as e:
                   raise SystemExit(f"Could not safely read existing services.json: {e}")
 
@@ -275,16 +277,17 @@ jobs:
                   seen_configs.add(item["config"])
                   pools[item["transport"]].append(item)
 
+          # Queue every new candidate. No per-transport or per-protocol sampling cap.
           for transport in TRANSPORTS:
               items = pools[transport]
               random.shuffle(items)
               candidates.extend(items)
-              print(f"{transport:12s}: {len(items)} new port-80 candidates queued.")
+              print(f"{transport:12s}: {len(items)} new queued.")
 
           with open(OUTPUT, "w", encoding="utf-8") as f:
               json.dump(candidates, f, ensure_ascii=False)
 
-          print(f"Total port-80 candidates (old + new): {len(candidates)}")
+          print(f"Total candidates (old + new): {len(candidates)}")
           PY
 
       - name: Test all candidates with real proxy traffic
@@ -303,10 +306,10 @@ jobs:
           SING_BOX = "/usr/local/bin/sing-box"
 
           TRANSPORTS = ("tcp", "ws", "grpc", "http", "httpupgrade", "quic")
-          WORKERS = 40
+          WORKERS = 60
           TEST_ATTEMPTS = 3
           RETRY_PAUSE = 3
-          RETRY_BUDGET = 55 * 60
+          RETRY_BUDGET = 200 * 60
           BASE_PORT = 20000
           CURL_TIMEOUT = 10
 
@@ -504,20 +507,16 @@ jobs:
           print(f"Runner direct IP: {DIRECT_IP}")
 
           candidates = json.load(open(CANDIDATES, encoding="utf-8"))
-          print(f"Testing {len(candidates)} port-80 candidates with {WORKERS} workers.")
+          print(f"Testing {len(candidates)} old + new candidates with {WORKERS} workers.")
 
           work = tempfile.mkdtemp(prefix="singbox_")
           started = time.time()
 
           def test_once(idx, item, attempt):
-              if item.get("port") != 80:
-                  return None, "wrong-port", "candidate port is not 80"
-
+              # Use a deterministic port for each candidate index.
               port = BASE_PORT + (idx % 40000)
               try:
                   outbound = BUILDERS[item["protocol"]](item["config"])
-                  if outbound.get("server_port") != 80:
-                      return None, "wrong-port", "parsed outbound port is not 80"
               except Exception as e:
                   return None, "unsupported", str(e)
 
@@ -588,7 +587,7 @@ jobs:
                   last = test_once(idx,item,attempt)
                   if last[1] == "ok":
                       return last
-                  if last[1] in ("unsupported","bad-config","wrong-port"):
+                  if last[1] in ("unsupported","bad-config"):
                       return last
                   if time.time()-started > RETRY_BUDGET:
                       break
@@ -622,29 +621,21 @@ jobs:
           for p,h,r,e in failures:
               print(f"FAILED {p} {h}: {r} {e}")
 
-          # Keep every verified working server.
-          # Deduplicate only identical config strings; different configs on
-          # the same IP are allowed, including across different protocols.
+          # Keep EVERY verified working server (old and new).
+          # No per-protocol, per-transport or per-host limit.
+          # Only exact duplicate configs are removed.
           all_working = working_old + working_new
-          all_working.sort(
-              key=lambda item: (item["latency"], item["host"], item["config"])
-          )
+          all_working.sort(key=lambda x: (x["latency"],x["host"],x["config"]))
 
           selected = []
           seen_configs = set()
-
           for item in all_working:
-              config = item["config"]
-              if config in seen_configs:
+              if item["config"] in seen_configs:
                   continue
+              seen_configs.add(item["config"])
               selected.append(item)
-              seen_configs.add(config)
 
-          print(f"Selected all unique working servers: {len(selected)}")
-
-          if any(item.get("port") != 80 for item in selected):
-              raise SystemExit("Internal error: non-80 candidate reached final selection.")
-
+          # Preserve current services.json schema: name, config, countryCode.
           counters = {}
           output = []
           for item in selected:
@@ -658,8 +649,9 @@ jobs:
               })
 
           if not output:
-              raise SystemExit("No verified working port-80 servers found. Existing services.json left unchanged.")
+              raise SystemExit("No verified working servers found. Existing services.json left unchanged.")
 
+          # Write atomically so a failed write cannot truncate the old list.
           tmp = OUTPUT + ".tmp"
           with open(tmp,"w",encoding="utf-8") as f:
               json.dump(output,f,ensure_ascii=False,indent=2)
@@ -668,7 +660,7 @@ jobs:
 
           print(f"Old verified entries retained: {len(working_old)}")
           print(f"New verified entries added: {len(working_new)}")
-          print(f"Final verified unique-config servers: {len(output)}")
+          print(f"Final verified servers: {len(output)}")
           print("Final protocol distribution:")
           for protocol in ("vless", "trojan", "ss", "hysteria2"):
               count = sum(1 for x in selected if x["protocol"] == protocol)
@@ -679,14 +671,13 @@ jobs:
               print(f"  {transport}: {count}")
           PY
 
-      - name: Validate final services.json (PORT 80 ONLY)
+      - name: Validate final services.json
         if: steps.interval.outputs.should_run == 'true'
         shell: bash
         run: |
           set -euo pipefail
           python - <<'PY'
-          import base64, json
-          from urllib.parse import urlsplit
+          import json
 
           with open("services.json",encoding="utf-8") as f:
               data = json.load(f)
@@ -695,51 +686,14 @@ jobs:
               raise SystemExit("services.json must be a non-empty JSON array.")
 
           configs = set()
-
           for index,item in enumerate(data):
               if not isinstance(item,dict) or not item.get("config"):
                   raise SystemExit(f"Invalid entry at index {index}.")
-
-              config = item["config"]
-              if config in configs:
+              if item["config"] in configs:
                   raise SystemExit(f"Duplicate config at index {index}.")
-              configs.add(config)
+              configs.add(item["config"])
 
-              scheme = config.split("://",1)[0].lower()
-
-              if scheme == "ss":
-                  body = config[5:].split("#",1)[0].partition("?")[0]
-                  parsed = urlsplit(config)
-                  try:
-                      if parsed.hostname and parsed.port:
-                          host, port = parsed.hostname, parsed.port
-                      else:
-                          if "@" in parsed.netloc:
-                              hostport = parsed.netloc.rsplit("@",1)[1]
-                          else:
-                              encoded = body.rstrip("/")
-                              encoded = encoded.replace("-", "+").replace("_", "/")
-                              encoded += "=" * (-len(encoded) % 4)
-                              decoded = base64.b64decode(encoded).decode("utf-8", errors="ignore")
-                              if "@" not in decoded:
-                                  raise SystemExit(f"Invalid Shadowsocks entry {index}.")
-                              hostport = decoded.rsplit("@",1)[1]
-                          endpoint = urlsplit("dummy://" + hostport)
-                          host, port = endpoint.hostname, endpoint.port
-                  except Exception as e:
-                      raise SystemExit(f"Could not parse Shadowsocks entry {index}: {e}")
-              else:
-                  parsed = urlsplit(config)
-                  host, port = parsed.hostname, parsed.port
-
-              if not host:
-                  raise SystemExit(f"Could not determine server host for entry {index}.")
-              if port != 80:
-                  raise SystemExit(
-                      f"Invalid port at index {index}: {port}. Only port 80 is allowed."
-                  )
-
-          print(f"Validated {len(data)} entries: all use port 80 and configs are unique.")
+          print(f"Validated {len(data)} entries: non-empty JSON and unique configs.")
           PY
 
       - name: Record successful update time
@@ -749,7 +703,6 @@ jobs:
           set -euo pipefail
           mkdir -p .github
           date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/server-update-last-success.txt
-          date -u +"%Y-%m-%dT%H:%M:%SZ" > last-updated.txt
 
       - name: Commit changes
         if: steps.interval.outputs.should_run == 'true'
@@ -758,7 +711,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add services.json last-updated.txt .github/server-update-last-success.txt
+          git add services.json .github/server-update-last-success.txt
           if git diff --cached --quiet; then
             echo "No changes detected."
             exit 0
@@ -775,7 +728,7 @@ jobs:
             git fetch origin main
             if git rebase origin/main; then
               if git push origin HEAD:main; then
-                echo "Push successful. The 48-hour timestamp is now committed remotely."
+                echo "Push successful."
                 exit 0
               fi
             else
