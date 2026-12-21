@@ -178,3 +178,4 @@ html.theme-anim *{transition:background-color .35s,color .35s,border-color .35s!
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .mobile-topbar .theme-toggle,:root:not([data-theme="light"]) .doc-top .theme-toggle{color:#f5c451;background:rgba(255,255,255,.06)}}
 .ad-slot.off{display:none}
 .doc-top nav{align-items:center}
+.nav-icon .nav-svg{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
