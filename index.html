@@ -2,18 +2,21 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#101a2b"><meta name="description" content="Browse and copy free V2Ray server configurations.">
+  <meta name="theme-color" content="#101a2b"><meta name="description" content="Freev2ray Server is a community directory of free V2Ray configurations (VLESS, Trojan, Shadowsocks, Hysteria 2) with search, filters and setup guides.">
+  <link rel="canonical" href="https://vpnqq2.github.io/Iptv/"><meta name="robots" content="index,follow,max-image-preview:large">
+  <meta property="og:type" content="website"><meta property="og:title" content="Freev2ray Server — Free V2Ray Configurations"><meta property="og:description" content="Browse, search and copy community-shared V2Ray configs."><meta property="og:url" content="https://vpnqq2.github.io/Iptv/"><meta property="og:image" content="https://vpnqq2.github.io/Iptv/assets/hero-banner.webp">
   <title>Freev2ray Server — Free VPN Configurations</title>
-  <link rel="icon" type="image/png" href="assets/freev2ray-logo.png">
+  <link rel="icon" type="image/png" href="assets/logo.png"><link rel="preload" as="image" href="assets/hero-banner.webp">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=3">
+  <script src="ads.js?v=3" defer></script>
 </head>
 <body>
-  <div class="mobile-topbar"><button class="icon-button" id="menuOpen" aria-label="Open navigation">☰</button><a class="brand compact" href="#home"><img src="assets/freev2ray-logo.png" alt=""><span>Freev2ray <b>Server</b></span></a><span class="live-dot" title="Live data"></span></div>
+  <div class="mobile-topbar"><button class="icon-button" id="menuOpen" aria-label="Open navigation">☰</button><a class="brand compact" href="#home"><img src="assets/logo.png" width="29" height="29" alt=""><span>Freev2ray <b>Server</b></span></a><span class="live-dot" title="Live data"></span></div>
   <div class="scrim" id="scrim"></div>
   <aside class="sidebar" id="sidebar">
-    <div class="brand-lockup"><img src="assets/freev2ray-logo.png" alt="Freev2ray Server logo"><div class="brand-name">Freev2ray<span>SERVER</span></div><button class="icon-button close-menu" id="menuClose" aria-label="Close navigation">×</button></div>
+    <div class="brand-lockup"><img src="assets/logo.png" width="43" height="43" alt="Freev2ray Server logo"><div class="brand-name">Freev2ray<span>SERVER</span></div><button class="icon-button close-menu" id="menuClose" aria-label="Close navigation">×</button></div>
     <div class="nav-caption">WORKSPACE</div>
     <nav class="nav-list" aria-label="Main navigation">
       <a class="nav-link active" href="#home" data-page="home"><span class="nav-icon">⌂</span> Overview</a>
@@ -21,12 +24,12 @@
     </nav>
     <div class="nav-caption protocol-caption">PROTOCOLS</div>
     <nav class="nav-list" aria-label="Protocols">
-      <a class="nav-link protocol-link" href="#servers" data-protocol="vless"><img class="protocol-nav-icon" src="assets/protocol-vless.webp" alt=""> VLESS</a>
-      <a class="nav-link protocol-link" href="#servers" data-protocol="trojan"><img class="protocol-nav-icon" src="assets/protocol-trojan.webp" alt=""> Trojan</a>
-      <a class="nav-link protocol-link" href="#servers" data-protocol="ss"><img class="protocol-nav-icon" src="assets/protocol-shadowsocks.webp" alt=""> Shadowsocks</a>
-      <a class="nav-link protocol-link" href="#servers" data-protocol="hysteria2"><img class="protocol-nav-icon" src="assets/protocol-hysteria2.webp" alt=""> Hysteria 2</a>
+      <a class="nav-link protocol-link" href="#servers" data-protocol="vless"><img class="protocol-nav-icon" width="22" height="22" loading="lazy" src="assets/protocol-vless.webp" alt=""> VLESS</a>
+      <a class="nav-link protocol-link" href="#servers" data-protocol="trojan"><img class="protocol-nav-icon" width="22" height="22" loading="lazy" src="assets/protocol-trojan.webp" alt=""> Trojan</a>
+      <a class="nav-link protocol-link" href="#servers" data-protocol="ss"><img class="protocol-nav-icon" width="22" height="22" loading="lazy" src="assets/protocol-shadowsocks.webp" alt=""> Shadowsocks</a>
+      <a class="nav-link protocol-link" href="#servers" data-protocol="hysteria2"><img class="protocol-nav-icon" width="22" height="22" loading="lazy" src="assets/protocol-hysteria2.webp" alt=""> Hysteria 2</a>
     </nav>
-    <div class="sidebar-bottom"><div class="source-note"><span class="live-dot"></span><div><b>Community server list</b><small>Updated automatically</small></div></div><a class="nav-link" href="#about" data-page="about"><span class="nav-icon">ⓘ</span> About & usage</a><div class="side-foot">FREEV2RAY SERVER <span>·</span> COMMUNITY DIRECTORY</div></div>
+    <div class="sidebar-bottom"><div class="source-note"><span class="live-dot"></span><div><b>Community server list</b><small>Updated automatically</small></div></div><a class="nav-link" href="guide.html"><span class="nav-icon">📘</span> Setup guide</a><a class="nav-link" href="about.html"><span class="nav-icon">ⓘ</span> About us</a><div class="side-foot">FREEV2RAY SERVER <span>·</span> COMMUNITY DIRECTORY</div></div>
   </aside>
   <main class="main-content">
     <header class="top-header"><div class="breadcrumb">DIRECTORY <span>/</span> <b id="crumb">Overview</b></div><div class="header-right"><span class="updated-label"><i class="live-dot"></i> <span id="updatedText">Checking latest update…</span></span><a class="github-link" href="https://github.com/" target="_blank" rel="noreferrer">GitHub ↗</a></div></header>
@@ -35,11 +38,13 @@
       <div class="stats-grid"><article class="stat-card"><div class="stat-top"><span>AVAILABLE SERVERS</span><span class="stat-icon">▤</span></div><strong id="totalCount">—</strong><small>Verified entries in feed</small></article><article class="stat-card"><div class="stat-top"><span>PROTOCOLS</span><span class="stat-icon">⌘</span></div><strong>04</strong><small>Supported formats</small></article><article class="stat-card"><div class="stat-top"><span>SERVER PORT</span><span class="stat-icon">↗</span></div><strong>80</strong><small>Configured port filter</small></article><article class="stat-card"><div class="stat-top"><span>LAST UPDATE</span><span class="stat-icon">◷</span></div><strong class="update-value" id="updateAge">—</strong><small id="updateDate">Waiting for feed</small></article></div>
       <div class="section-heading"><div><div class="eyebrow">BROWSE THE DIRECTORY</div><h2>Choose a protocol</h2></div><a class="text-link" href="#servers" data-page="servers">View all servers <span>→</span></a></div>
       <div class="protocol-grid">
-        <button class="protocol-card" data-pick="vless"><img class="protocol-card-icon protocol-art" src="assets/protocol-vless.webp" alt=""><span><b>VLESS</b><small>Lightweight proxy protocol</small></span><span class="protocol-total" id="count-vless">—</span><span class="card-arrow">↗</span></button>
-        <button class="protocol-card" data-pick="trojan"><img class="protocol-card-icon protocol-art" src="assets/protocol-trojan.webp" alt=""><span><b>Trojan</b><small>TLS-based proxy protocol</small></span><span class="protocol-total" id="count-trojan">—</span><span class="card-arrow">↗</span></button>
-        <button class="protocol-card" data-pick="ss"><img class="protocol-card-icon protocol-art" src="assets/protocol-shadowsocks.webp" alt=""><span><b>Shadowsocks</b><small>Secure proxy configuration</small></span><span class="protocol-total" id="count-ss">—</span><span class="card-arrow">↗</span></button>
-        <button class="protocol-card" data-pick="hysteria2"><img class="protocol-card-icon protocol-art" src="assets/protocol-hysteria2.webp" alt=""><span><b>Hysteria 2</b><small>High-speed QUIC protocol</small></span><span class="protocol-total" id="count-hysteria2">—</span><span class="card-arrow">↗</span></button>
+        <button class="protocol-card" data-pick="vless"><img class="protocol-card-icon protocol-art" width="34" height="34" loading="lazy" src="assets/protocol-vless.webp" alt=""><span><b>VLESS</b><small>Lightweight proxy protocol</small></span><span class="protocol-total" id="count-vless">—</span><span class="card-arrow">↗</span></button>
+        <button class="protocol-card" data-pick="trojan"><img class="protocol-card-icon protocol-art" width="34" height="34" loading="lazy" src="assets/protocol-trojan.webp" alt=""><span><b>Trojan</b><small>TLS-based proxy protocol</small></span><span class="protocol-total" id="count-trojan">—</span><span class="card-arrow">↗</span></button>
+        <button class="protocol-card" data-pick="ss"><img class="protocol-card-icon protocol-art" width="34" height="34" loading="lazy" src="assets/protocol-shadowsocks.webp" alt=""><span><b>Shadowsocks</b><small>Secure proxy configuration</small></span><span class="protocol-total" id="count-ss">—</span><span class="card-arrow">↗</span></button>
+        <button class="protocol-card" data-pick="hysteria2"><img class="protocol-card-icon protocol-art" width="34" height="34" loading="lazy" src="assets/protocol-hysteria2.webp" alt=""><span><b>Hysteria 2</b><small>High-speed QUIC protocol</small></span><span class="protocol-total" id="count-hysteria2">—</span><span class="card-arrow">↗</span></button>
       </div>
+      <div class="ad-slot" data-slot="1111111111"><small>Advertisement</small></div>
+      <section class="info-block"><h2>What is this directory?</h2><p>Freev2ray Server collects publicly shared proxy configurations and tests them automatically on a schedule. You can search by country or protocol, copy a configuration with one tap and import it into a client such as v2rayNG, Hiddify or Streisand.</p><h2>Which protocol should I pick?</h2><p><b>VLESS</b> is lightweight and widely supported. <b>Trojan</b> mimics normal HTTPS traffic. <b>Shadowsocks</b> is simple and fast on weak networks. <b>Hysteria 2</b> uses QUIC and performs well on high-latency or lossy links. New here? Read the <a href="guide.html">step-by-step setup guide</a>.</p></section>
       <div class="notice"><span class="notice-mark">i</span><p>Server availability can change at any time. A successful check only reflects the last automated test, not a guarantee of continuous service.</p></div>
     </section>
     <section class="page-section hidden" id="serversPage">
@@ -50,8 +55,9 @@
       <div class="pagination-row"><span id="pageInfo">—</span><div><button class="outline-button small" id="prevPage" disabled>← Previous</button><button class="outline-button small" id="nextPage" disabled>Next →</button></div></div>
     </section>
     <section class="page-section hidden" id="aboutPage"><div class="eyebrow">ABOUT THIS PROJECT</div><h1>Simple access to<br><span>community configs.</span></h1><p class="intro-copy about-copy">Freev2ray Server is a directory for browsing and copying publicly shared V2Ray-compatible configurations. The list is collected and checked automatically through a scheduled GitHub Actions workflow.</p><div class="about-panel"><h3>How to use a configuration</h3><ol><li>Choose a protocol from the sidebar.</li><li>Find a server and select <b>Copy config</b>.</li><li>Open a compatible client such as v2rayNG or another supported app.</li><li>Import the copied configuration and test the connection.</li></ol><p class="fine-print">This directory does not operate the listed servers and cannot guarantee their uptime, privacy practices, speed, or security. Use public configurations at your own discretion.</p></div></section>
-    <footer class="footer"><span>© <span id="year"></span> Freev2ray Server</span><span>Independent community directory</span></footer>
+    <footer class="footer"><span>© <span id="year"></span> Freev2ray Server</span><nav class="foot-links" aria-label="Footer"><a href="about.html">About</a><a href="guide.html">Setup guide</a><a href="privacy.html">Privacy Policy</a><a href="terms.html">Terms</a><a href="contact.html">Contact</a></nav></footer>
   </main>
+  <div class="consent" id="consent" hidden><p>We use cookies to show ads and measure traffic. See our <a href="privacy.html">Privacy Policy</a>.</p><div><button id="consentNo" class="outline-button small">Decline</button><button id="consentYes" class="copy-button">Accept</button></div></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js"></script>
+  <script src="app.js?v=3" defer></script>
 </body></html>

@@ -1,0 +1,2 @@
+# Replace with your real publisher ID, then place this file at the ROOT of your domain
+google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0

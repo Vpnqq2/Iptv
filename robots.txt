@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://vpnqq2.github.io/Iptv/sitemap.xml
