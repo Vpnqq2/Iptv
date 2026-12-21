@@ -24,3 +24,11 @@
 .protocol-pill{display:inline-flex;align-items:center;gap:5px}
 .protocol-pill img{width:15px;height:15px;object-fit:cover;border-radius:3px}
 @media(max-width:760px){.protocol-card-icon.protocol-art{width:29px;height:29px;flex-basis:29px;border-radius:6px}.protocol-nav-icon{width:20px;height:20px;flex-basis:20px}}
+
+
+/* Protocol icon sizing fix: lock image dimensions in every location */
+.sidebar .protocol-link{overflow:hidden;min-width:0}
+.sidebar .protocol-nav-icon{display:block !important;width:22px !important;height:22px !important;min-width:22px !important;min-height:22px !important;max-width:22px !important;max-height:22px !important;flex:0 0 22px !important;object-fit:cover;border-radius:5px}
+.protocol-card .protocol-card-icon.protocol-art{display:block !important;width:34px !important;height:34px !important;min-width:34px !important;min-height:34px !important;max-width:34px !important;max-height:34px !important;flex:0 0 34px !important;object-fit:cover}
+.protocol-pill img{display:block !important;width:15px !important;height:15px !important;min-width:15px !important;min-height:15px !important;max-width:15px !important;max-height:15px !important;flex:0 0 15px !important;object-fit:cover}
+@media(max-width:760px){.sidebar .protocol-nav-icon{width:20px !important;height:20px !important;min-width:20px !important;min-height:20px !important;max-width:20px !important;max-height:20px !important;flex-basis:20px !important}.protocol-card .protocol-card-icon.protocol-art{width:29px !important;height:29px !important;min-width:29px !important;min-height:29px !important;max-width:29px !important;max-height:29px !important;flex-basis:29px !important}}
