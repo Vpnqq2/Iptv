@@ -1,240 +1,831 @@
-name: Build APK (from ZIP)
-
-# The repository only has to contain the project as a .zip file (e.g. SSH-Plus.zip).
-# The workflow finds the zip, unzips it, locates the Gradle project inside and builds the APK.
-# If the repository holds the project as normal files instead, it builds that.
+name: Update Mixed VPN Servers
 
 on:
-  push:
-    paths:
-      - '**/*.zip'
-      - '.github/workflows/build-apk.yml'
+  schedule:
+    - cron: "45 * * * *"
   workflow_dispatch:
     inputs:
-      variant:
-        description: 'Build type'
-        type: choice
-        options:
-          - release
-          - debug
-        default: release
-      zip_path:
-        description: 'Path of the zip inside the repo (leave empty = newest zip)'
-        required: false
-        default: ''
-      create_release:
-        description: 'Also publish the APK as a GitHub Release'
+      force:
+        description: "Ignore the 48-hour interval"
         type: boolean
-        default: false
+        default: true
+
+concurrency:
+  group: update-mixed
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
-concurrency:
-  group: build-apk-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  build:
+  update:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      VARIANT: ${{ inputs.variant || 'release' }}
+    timeout-minutes: 120
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # ------------------------------------------------------------------ 1. find + unzip
-      - name: Locate and extract the project zip
-        id: src
+      - name: Check 48-hour interval
+        id: interval
         shell: bash
         env:
-          ZIP_INPUT: ${{ inputs.zip_path }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
         run: |
-          set -euo pipefail
-          ZIP=""
-          if [ -n "${ZIP_INPUT:-}" ]; then
-            ZIP="$ZIP_INPUT"
-          else
-            # the zip that was committed most recently
-            best=-1
-            while IFS= read -r -d '' f; do
-              t=$(git log -1 --format=%ct -- "$f" 2>/dev/null || true)
-              t=${t:-0}
-              if [ "$t" -ge "$best" ]; then best=$t; ZIP="$f"; fi
-            done < <(git ls-files -z '*.zip')
-          fi
+          python - <<'PY'
+          from datetime import datetime, timezone, timedelta
+          from pathlib import Path
+          import os
 
-          if [ -n "$ZIP" ]; then
-            [ -f "$ZIP" ] || { echo "::error::Zip not found: $ZIP"; exit 1; }
-            echo "Using zip: $ZIP"
-            DEST="$RUNNER_TEMP/src"
-            rm -rf "$DEST"; mkdir -p "$DEST"
-            unzip -q -o "$ZIP" -d "$DEST" -x '__MACOSX/*' '*/.DS_Store' || [ $? -eq 1 ]   # 1 = warnings only
-            SEARCH="$DEST"
-          else
-            echo "No zip in the repository; looking for a Gradle project in the repo itself"
-            SEARCH="$GITHUB_WORKSPACE"
-          fi
+          stamp = Path(".github/server-update-last-success.txt")
+          now = datetime.now(timezone.utc)
+          run_update = True
 
-          # shallowest folder that contains settings.gradle(.kts)
-          SETTINGS=$(find "$SEARCH" -maxdepth 5 \( -name settings.gradle.kts -o -name settings.gradle \) \
-                       -not -path '*/__MACOSX/*' -not -path '*/.git/*' -printf '%d %p\n' | sort -n | head -1 | cut -d' ' -f2-)
-          if [ -z "$SETTINGS" ]; then
-            echo "::error::No settings.gradle(.kts) found - is the zip really an Android/Gradle project?"
-            exit 1
-          fi
-          ROOT=$(dirname "$SETTINGS")
-          echo "Project root: $ROOT"
-          echo "root=$ROOT" >> "$GITHUB_OUTPUT"
+          if stamp.exists():
+              raw = stamp.read_text(encoding="utf-8").strip()
+              try:
+                  previous = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                  if previous.tzinfo is None:
+                      previous = previous.replace(tzinfo=timezone.utc)
+                  elapsed = now - previous.astimezone(timezone.utc)
+                  run_update = elapsed >= timedelta(hours=48)
+                  print(f"Last successful update: {previous.isoformat()}")
+                  print(f"Elapsed: {elapsed}")
+                  print("Starting update." if run_update else "Less than 48 hours. Skipping.")
+              except ValueError:
+                  print("Invalid timestamp. Starting update.")
+                  run_update = True
+          else:
+              print("No previous timestamp. Starting update.")
 
-      # ------------------------------------------------------------------ 2. toolchain
-      - name: Read Gradle version from the project
-        id: gv
+          if os.environ.get("FORCE") == "true":
+              print("Manual force enabled.")
+              run_update = True
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"should_run={'true' if run_update else 'false'}\n")
+          PY
+
+      - name: Download country subscriptions
+        if: steps.interval.outputs.should_run == 'true'
         shell: bash
         env:
-          ROOT: ${{ steps.src.outputs.root }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          v=$(sed -n 's#.*gradle-\([0-9][0-9.]*\)-\(bin\|all\)\.zip.*#\1#p' "$ROOT/gradle/wrapper/gradle-wrapper.properties" 2>/dev/null | head -1 || true)
-          echo "version=${v:-9.3.1}" >> "$GITHUB_OUTPUT"
-          echo "Gradle ${v:-9.3.1}"
+          mkdir -p /tmp/vpn_sources
 
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+          curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/Au1rxx/free-vpn-subscriptions/contents/output/by-country" \
+            -o /tmp/files.json
 
-      # The runner already has the Android SDK; only the licenses must be accepted so Gradle can
-      # download the platform/build-tools it needs (compileSdk 36.1).
-      - name: Accept Android SDK licenses
+          python - <<'PY'
+          import json, urllib.request
+
+          with open("/tmp/files.json", encoding="utf-8") as f:
+              files = json.load(f)
+
+          downloaded = 0
+          for item in files:
+              name = item.get("name", "")
+              if not (name.startswith("v2ray-base64-") and name.endswith(".txt")):
+                  continue
+              country = name[len("v2ray-base64-"):-4].lower()
+              url = item.get("download_url")
+              if not country or not url:
+                  continue
+              print(f"Downloading {name}")
+              urllib.request.urlretrieve(url, f"/tmp/vpn_sources/{country}.txt")
+              downloaded += 1
+
+          print(f"Downloaded {downloaded} country files.")
+          if not downloaded:
+              raise SystemExit("No country subscription files found.")
+          PY
+
+      - name: Install sing-box
+        if: steps.interval.outputs.should_run == 'true'
         shell: bash
-        run: |
-          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
-          echo "Using $SDKM"
-          yes | "$SDKM" --licenses > /dev/null || true
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: ${{ steps.gv.outputs.version }}
-
-      # ------------------------------------------------------------------ 3. signing + optional secrets
-      - name: Prepare signing and optional secrets
-        shell: bash
-        env:
-          ROOT: ${{ steps.src.outputs.root }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD_SECRET: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD_SECRET: ${{ secrets.KEY_PASSWORD }}
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
-          ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
-          ADMOB_INTERSTITIAL_ID: ${{ secrets.ADMOB_INTERSTITIAL_ID }}
         run: |
           set -euo pipefail
+          SB_VERSION="1.12.0"
+          curl -fsSL \
+            "https://github.com/SagerNet/sing-box/releases/download/v${SB_VERSION}/sing-box-${SB_VERSION}-linux-amd64.tar.gz" \
+            -o /tmp/sing-box.tar.gz
+          tar -xzf /tmp/sing-box.tar.gz -C /tmp
+          sudo install -m 755 \
+            "/tmp/sing-box-${SB_VERSION}-linux-amd64/sing-box" \
+            /usr/local/bin/sing-box
+          sing-box version
 
-          # debug keystore (the project's build file expects ROOT/debug.keystore)
-          if [ ! -f "$ROOT/debug.keystore" ]; then
-            keytool -genkeypair -keystore "$ROOT/debug.keystore" -storepass android -alias androiddebugkey \
-              -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+      - name: Collect old and new candidates (PORT 80 ONLY)
+        if: steps.interval.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, ipaddress, json, os, random, re
+          from urllib.parse import urlsplit, parse_qsl
+
+          SOURCE_DIR = "/tmp/vpn_sources"
+          OUTPUT = "/tmp/candidates.json"
+
+          TRANSPORTS = ("tcp", "ws", "grpc", "http", "httpupgrade", "quic")
+          ALIASES = {
+              "tcp": "tcp", "ws": "ws", "websocket": "ws",
+              "grpc": "grpc", "http": "http", "h2": "http",
+              "httpupgrade": "httpupgrade"
+          }
+
+          def decode_subscription(text):
+              text = text.strip()
+              if not text:
+                  return []
+              lines = [x.strip() for x in text.splitlines() if x.strip()]
+              prefixes = ("ss://", "hysteria2://", "hy2://", "trojan://", "vless://")
+              if any(x.lower().startswith(prefixes) for x in lines):
+                  return lines
+              compact = re.sub(r"\s+", "", text)
+              compact += "=" * (-len(compact) % 4)
+              for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                  try:
+                      decoded = decoder(compact).decode("utf-8", errors="ignore")
+                      result = [x.strip() for x in decoded.splitlines() if x.strip()]
+                      if result:
+                          return result
+                  except Exception:
+                      pass
+              return []
+
+          def protocol_of(uri):
+              u = uri.lower()
+              if u.startswith("vless://"): return "vless"
+              if u.startswith("trojan://"): return "trojan"
+              if u.startswith("ss://"): return "ss"
+              if u.startswith(("hysteria2://", "hy2://")): return "hysteria2"
+              return None
+
+          def norm_host(host):
+              if not host:
+                  return None
+              host = str(host).strip().strip("[]").rstrip(".")
+              try:
+                  return str(ipaddress.ip_address(host))
+              except ValueError:
+                  return host.lower()
+
+          def endpoint_of(uri, protocol):
+              try:
+                  parsed = urlsplit(uri)
+
+                  if protocol == "ss":
+                      body = uri[5:].split("#", 1)[0].partition("?")[0]
+
+                      # SIP002 format: ss://method:password@host:port
+                      try:
+                          if parsed.hostname and parsed.port:
+                              return norm_host(parsed.hostname), parsed.port
+                      except ValueError:
+                          pass
+
+                      # Legacy base64 format: ss://base64(method:password@host:port)
+                      if "@" in parsed.netloc:
+                          hostport = parsed.netloc.rsplit("@", 1)[1]
+                      else:
+                          encoded = body.rstrip("/")
+                          encoded += "=" * (-len(encoded) % 4)
+                          decoded = base64.urlsafe_b64decode(encoded).decode("utf-8", "ignore")
+                          if "@" not in decoded:
+                              return None, None
+                          hostport = decoded.rsplit("@", 1)[1]
+
+                      endpoint = urlsplit("dummy://" + hostport)
+                      return norm_host(endpoint.hostname), endpoint.port
+
+                  return norm_host(parsed.hostname), parsed.port
+              except Exception:
+                  return None, None
+
+          def transport_of(uri, protocol):
+              if protocol == "hysteria2":
+                  return "quic"
+              if protocol == "ss":
+                  return None if "plugin=" in uri.lower() else "tcp"
+              try:
+                  query = uri.split("#", 1)[0].partition("?")[2]
+                  q = {k.lower(): v for k, v in parse_qsl(query, keep_blank_values=True)}
+                  t = ALIASES.get((q.get("type") or "tcp").strip().lower())
+                  if t is None:
+                      return None
+                  if t == "tcp" and (q.get("headertype") or "none").lower() not in ("none", ""):
+                      return None
+                  return t
+              except Exception:
+                  return None
+
+          def make_item(uri, country, is_old):
+              uri = uri.strip()
+              protocol = protocol_of(uri)
+              if not protocol:
+                  return None
+
+              transport = transport_of(uri, protocol)
+              host, port = endpoint_of(uri, protocol)
+
+              if not transport or not host:
+                  return None
+
+              # Strict rule: every supported protocol must explicitly use port 80.
+              if port != 80:
+                  return None
+
+              return {
+                  "protocol": protocol,
+                  "transport": transport,
+                  "config": uri,
+                  "countryCode": (country or "xx").lower(),
+                  "host": host,
+                  "port": port,
+                  "is_old": bool(is_old)
+              }
+
+          candidates = []
+          seen_configs = set()
+
+          # Old entries are re-read, but non-80 entries are discarded.
+          if os.path.exists("services.json"):
+              try:
+                  with open("services.json", encoding="utf-8") as f:
+                      old_services = json.load(f)
+                  if isinstance(old_services, list):
+                      for entry in old_services:
+                          if not isinstance(entry, dict):
+                              continue
+                          item = make_item(
+                              entry.get("config", ""),
+                              entry.get("countryCode", "xx"),
+                              True
+                          )
+                          if item and item["config"] not in seen_configs:
+                              candidates.append(item)
+                              seen_configs.add(item["config"])
+                  print(f"Loaded {sum(1 for x in candidates if x['is_old'])} old port-80 entries.")
+              except Exception as e:
+                  raise SystemExit(f"Could not safely read existing services.json: {e}")
+
+          pools = {t: [] for t in TRANSPORTS}
+          files = sorted(x for x in os.listdir(SOURCE_DIR) if x.endswith(".txt"))
+          print(f"Found {len(files)} country files.")
+
+          for filename in files:
+              country = filename[:-4].lower()
+              with open(os.path.join(SOURCE_DIR, filename), encoding="utf-8", errors="ignore") as f:
+                  raw = f.read()
+              for uri in decode_subscription(raw):
+                  item = make_item(uri, country, False)
+                  if not item or item["config"] in seen_configs:
+                      continue
+                  seen_configs.add(item["config"])
+                  pools[item["transport"]].append(item)
+
+          # Queue every new port-80 candidate; no sampling limits.
+          for transport in TRANSPORTS:
+              items = pools[transport]
+              random.shuffle(items)
+              candidates.extend(items)
+              print(f"{transport:12s}: {len(items)} new port-80 candidates queued.")
+
+          with open(OUTPUT, "w", encoding="utf-8") as f:
+              json.dump(candidates, f, ensure_ascii=False)
+
+          print(f"Total port-80 candidates (old + new): {len(candidates)}")
+          PY
+
+      - name: Test all candidates with real proxy traffic
+        if: steps.interval.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, ipaddress, json, os, re, shutil, socket
+          import subprocess, tempfile, time
+          from concurrent.futures import ThreadPoolExecutor
+          from urllib.parse import parse_qs, unquote
+
+          CANDIDATES = "/tmp/candidates.json"
+          OUTPUT = "services.json"
+          SING_BOX = "/usr/local/bin/sing-box"
+
+          TRANSPORTS = ("tcp", "ws", "grpc", "http", "httpupgrade", "quic")
+          WORKERS = 40
+          TEST_ATTEMPTS = 3
+          RETRY_PAUSE = 3
+          RETRY_BUDGET = 55 * 60
+          BASE_PORT = 20000
+          CURL_TIMEOUT = 10
+
+          GENERATE_204_URLS = (
+              "https://www.gstatic.com/generate_204",
+              "https://cp.cloudflare.com/generate_204",
+          )
+          IP_ECHO_URLS = ("https://api.ipify.org", "https://ifconfig.me/ip")
+
+          COUNTRY_NAMES = {
+              "us":"United States","gb":"United Kingdom","ca":"Canada","de":"Germany",
+              "fr":"France","nl":"Netherlands","jp":"Japan","sg":"Singapore",
+              "hk":"Hong Kong","kr":"South Korea","tw":"Taiwan","in":"India",
+              "ae":"United Arab Emirates","au":"Australia","es":"Spain","it":"Italy",
+              "pl":"Poland","se":"Sweden","fi":"Finland","ro":"Romania",
+              "id":"Indonesia","my":"Malaysia","th":"Thailand","vn":"Vietnam",
+              "br":"Brazil","mx":"Mexico","ch":"Switzerland","at":"Austria",
+              "be":"Belgium","dk":"Denmark","no":"Norway","cz":"Czech Republic",
+              "ua":"Ukraine","tr":"Turkey","ru":"Russia","il":"Israel",
+              "za":"South Africa","pt":"Portugal","gr":"Greece","ie":"Ireland",
+              "nz":"New Zealand","ph":"Philippines","pk":"Pakistan","bd":"Bangladesh",
+              "ar":"Argentina","cl":"Chile","co":"Colombia","pe":"Peru"
+          }
+
+          def b64d(s):
+              s = s.strip().replace("-", "+").replace("_", "/")
+              s += "=" * (-len(s) % 4)
+              return base64.b64decode(s).decode("utf-8", errors="ignore")
+
+          def truthy(v):
+              return str(v).lower() in ("1", "true", "yes")
+
+          def parse_hostport(hp):
+              hp = hp.strip().rstrip("/")
+              m = re.match(r"^\[([^\]]+)\](?::(\d+))?", hp)
+              if m:
+                  return m.group(1), int(m.group(2) or 443)
+              host, sep, port = hp.rpartition(":")
+              if not sep:
+                  return hp, 443
+              m = re.match(r"\d+", port)
+              return host, int(m.group(0)) if m else 443
+
+          def split_uri(uri):
+              _, _, rest = uri.partition("://")
+              rest = rest.split("#", 1)[0]
+              rest, _, query = rest.partition("?")
+              userinfo, at, hostport = rest.rpartition("@")
+              if not at:
+                  userinfo, hostport = "", rest
+              hostport = hostport.split("/")[0]
+              q = {k: v[0] for k, v in parse_qs(query).items()}
+              return unquote(userinfo), hostport, q
+
+          def build_tls(q, host, default_on):
+              sec = (q.get("security") or ("tls" if default_on else "none")).lower()
+              if sec in ("", "none"):
+                  return None
+              if sec not in ("tls", "reality", "xtls"):
+                  raise ValueError("unsupported security")
+              tls = {
+                  "enabled": True,
+                  "server_name": q.get("sni") or q.get("peer") or q.get("host") or host
+              }
+              if truthy(q.get("allowInsecure", "0")) or truthy(q.get("insecure", "0")):
+                  tls["insecure"] = True
+              if q.get("alpn"):
+                  alpn = [x for x in unquote(q["alpn"]).split(",") if x]
+                  if alpn:
+                      tls["alpn"] = alpn
+              fp = q.get("fp")
+              if sec == "reality":
+                  if not q.get("pbk"):
+                      raise ValueError("reality without public key")
+                  tls["reality"] = {
+                      "enabled": True,
+                      "public_key": q["pbk"],
+                      "short_id": q.get("sid", "")
+                  }
+                  fp = fp or "chrome"
+              if fp:
+                  tls["utls"] = {"enabled": True, "fingerprint": fp}
+              return tls
+
+          def build_transport(q):
+              t = (q.get("type") or "tcp").lower()
+              path = unquote(q.get("path", ""))
+              host_header = q.get("host", "")
+              if t == "tcp":
+                  if (q.get("headerType") or "none").lower() not in ("none", ""):
+                      raise ValueError("tcp http header obfs unsupported")
+                  return None
+              if t in ("ws", "websocket"):
+                  tr = {"type":"ws", "path":path or "/"}
+                  if host_header: tr["headers"] = {"Host":host_header}
+                  return tr
+              if t == "grpc":
+                  return {"type":"grpc", "service_name":q.get("serviceName") or path.strip("/")}
+              if t in ("http", "h2"):
+                  tr = {"type":"http", "path":path or "/"}
+                  if host_header: tr["host"] = [x for x in host_header.split(",") if x]
+                  return tr
+              if t == "httpupgrade":
+                  tr = {"type":"httpupgrade", "path":path or "/"}
+                  if host_header: tr["host"] = host_header
+                  return tr
+              raise ValueError(f"unsupported transport {t}")
+
+          def build_vless(uri):
+              uuid, hp, q = split_uri(uri)
+              host, port = parse_hostport(hp)
+              if (q.get("encryption") or "none").lower() not in ("none", ""):
+                  raise ValueError("vless encryption unsupported")
+              ob = {"type":"vless","tag":"proxy","server":host,"server_port":port,"uuid":uuid}
+              if q.get("flow"): ob["flow"] = q["flow"]
+              else: ob["packet_encoding"] = "xudp"
+              tls = build_tls(q, host, False)
+              if tls: ob["tls"] = tls
+              tr = build_transport(q)
+              if tr: ob["transport"] = tr
+              return ob
+
+          def build_trojan(uri):
+              password, hp, q = split_uri(uri)
+              host, port = parse_hostport(hp)
+              ob = {"type":"trojan","tag":"proxy","server":host,"server_port":port,"password":password}
+              tls = build_tls(q, host, True)
+              if tls: ob["tls"] = tls
+              tr = build_transport(q)
+              if tr: ob["transport"] = tr
+              return ob
+
+          def build_hysteria2(uri):
+              auth, hp, q = split_uri(uri)
+              host, port = parse_hostport(hp)
+              tls = {"enabled":True,"server_name":q.get("sni") or host,"alpn":["h3"]}
+              if truthy(q.get("insecure","0")) or truthy(q.get("allowInsecure","0")):
+                  tls["insecure"] = True
+              ob = {
+                  "type":"hysteria2","tag":"proxy","server":host,
+                  "server_port":port,"password":auth,"tls":tls
+              }
+              obfs = q.get("obfs")
+              if obfs:
+                  if obfs != "salamander": raise ValueError("unsupported hysteria2 obfs")
+                  ob["obfs"] = {"type":"salamander","password":q.get("obfs-password","")}
+              return ob
+
+          def build_ss(uri):
+              body = uri[5:].split("#",1)[0]
+              body, _, query = body.partition("?")
+              q = {k:v[0] for k,v in parse_qs(query).items()}
+              if q.get("plugin"): raise ValueError("ss plugin unsupported")
+              body = body.rstrip("/")
+              if "@" in body:
+                  userinfo, hp = body.rsplit("@",1)
+                  userinfo = unquote(userinfo)
+                  if ":" not in userinfo: userinfo = b64d(userinfo)
+              else:
+                  decoded = b64d(unquote(body))
+                  if "@" not in decoded: raise ValueError("bad ss uri")
+                  userinfo, hp = decoded.rsplit("@",1)
+              method, _, password = userinfo.partition(":")
+              if not method or not password: raise ValueError("bad ss credentials")
+              host, port = parse_hostport(hp)
+              return {
+                  "type":"shadowsocks","tag":"proxy","server":host,
+                  "server_port":port,"method":method,"password":password
+              }
+
+          BUILDERS = {
+              "vless":build_vless, "trojan":build_trojan,
+              "hysteria2":build_hysteria2, "ss":build_ss
+          }
+
+          def curl(url, port=None, write_out=None):
+              cmd = ["curl","-sS","--connect-timeout","8","--max-time",str(CURL_TIMEOUT)]
+              if port: cmd += ["--socks5-hostname",f"127.0.0.1:{port}"]
+              if write_out: cmd += ["-o","/dev/null","-w",write_out]
+              cmd.append(url)
+              r = subprocess.run(cmd,capture_output=True,text=True)
+              return r.stdout.strip() if r.returncode == 0 else None
+
+          def get_ip(port=None):
+              for url in IP_ECHO_URLS:
+                  out = curl(url,port)
+                  if out:
+                      try:
+                          return str(ipaddress.ip_address(out.strip()))
+                      except ValueError:
+                          pass
+              return None
+
+          DIRECT_IP = get_ip()
+          print(f"Runner direct IP: {DIRECT_IP}")
+
+          candidates = json.load(open(CANDIDATES, encoding="utf-8"))
+          print(f"Testing {len(candidates)} port-80 candidates with {WORKERS} workers.")
+
+          work = tempfile.mkdtemp(prefix="singbox_")
+          started = time.time()
+
+          def test_once(idx, item, attempt):
+              # Defensive check: never test a non-80 candidate.
+              if item.get("port") != 80:
+                  return None, "wrong-port", "candidate port is not 80"
+
+              port = BASE_PORT + (idx % 40000)
+              try:
+                  outbound = BUILDERS[item["protocol"]](item["config"])
+                  if outbound.get("server_port") != 80:
+                      return None, "wrong-port", "parsed outbound port is not 80"
+              except Exception as e:
+                  return None, "unsupported", str(e)
+
+              folder = os.path.join(work, f"{idx}_{attempt}")
+              os.makedirs(folder, exist_ok=True)
+              cfg_path = os.path.join(folder, "config.json")
+              cfg = {
+                  "log":{"level":"error"},
+                  "inbounds":[{
+                      "type":"socks","tag":"in","listen":"127.0.0.1","listen_port":port
+                  }],
+                  "outbounds":[outbound,{"type":"direct","tag":"direct"}],
+                  "route":{"final":"proxy"}
+              }
+              with open(cfg_path,"w",encoding="utf-8") as f:
+                  json.dump(cfg,f)
+
+              env = dict(os.environ)
+              env["ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER"] = "true"
+              err_path = os.path.join(folder,"err.log")
+              errf = open(err_path,"w")
+              proc = subprocess.Popen(
+                  [SING_BOX,"run","-c",cfg_path],
+                  stdout=subprocess.DEVNULL,stderr=errf,env=env
+              )
+              try:
+                  ready = False
+                  for _ in range(40):
+                      if proc.poll() is not None:
+                          return None,"bad-config","sing-box exited during startup"
+                      try:
+                          socket.create_connection(("127.0.0.1",port),0.25).close()
+                          ready = True
+                          break
+                      except OSError:
+                          time.sleep(0.15)
+                  if not ready:
+                      return None,"core-not-ready","local proxy did not start"
+
+                  timings = []
+                  for url in GENERATE_204_URLS:
+                      out = curl(url,port,"%{http_code} %{time_total}")
+                      if not out:
+                          return None,"no-traffic","curl failed"
+                      code, _, elapsed = out.partition(" ")
+                      if code != "204":
+                          return None,f"http-{code}","unexpected HTTP status"
+                      timings.append(float(elapsed))
+
+                  ip = get_ip(port)
+                  if not ip:
+                      return None,"no-ip-echo","could not verify exit IP"
+                  if DIRECT_IP and ip == DIRECT_IP:
+                      return None,"traffic-not-proxied","exit IP equals runner IP"
+                  return round(sum(timings)/len(timings)*1000),"ok",""
+              except Exception as e:
+                  return None,"error",str(e)
+              finally:
+                  proc.terminate()
+                  try: proc.wait(timeout=3)
+                  except subprocess.TimeoutExpired: proc.kill()
+                  errf.close()
+
+          def test_server(pair):
+              idx,item = pair
+              last = (None,"error","")
+              for attempt in range(TEST_ATTEMPTS):
+                  last = test_once(idx,item,attempt)
+                  if last[1] == "ok":
+                      return last
+                  if last[1] in ("unsupported","bad-config","wrong-port"):
+                      return last
+                  if time.time()-started > RETRY_BUDGET:
+                      break
+                  if attempt + 1 < TEST_ATTEMPTS:
+                      time.sleep(RETRY_PAUSE)
+              return last
+
+          with ThreadPoolExecutor(max_workers=WORKERS) as executor:
+              results = list(executor.map(test_server, enumerate(candidates)))
+
+          shutil.rmtree(work,ignore_errors=True)
+          print(f"Testing finished in {time.time()-started:.0f}s")
+
+          working_old = []
+          working_new = []
+          stats = {}
+          failures = []
+
+          for item,result in zip(candidates,results):
+              latency,reason,error = result
+              stats[reason] = stats.get(reason,0)+1
+              if reason != "ok":
+                  if len(failures)<20:
+                      failures.append((item["protocol"],item["host"],reason,error[:140]))
+                  continue
+              verified = dict(item)
+              verified["latency"] = latency
+              (working_old if item.get("is_old") else working_new).append(verified)
+
+          print("Test results:",json.dumps(stats,indent=2))
+          for p,h,r,e in failures:
+              print(f"FAILED {p} {h}: {r} {e}")
+
+          # Keep every verified old and new candidate.
+          # No protocol or transport limits. Reject duplicate hosts/configs.
+          def priority(item):
+              return (item["latency"],item["host"],item["config"])
+
+          all_working = working_old + working_new
+          all_working.sort(key=priority)
+
+          selected = []
+          seen_hosts = set()
+          seen_configs = set()
+
+          def add(item):
+              host = item["host"]
+              config = item["config"]
+              if host in seen_hosts or config in seen_configs:
+                  return False
+              selected.append(item)
+              seen_hosts.add(host)
+              seen_configs.add(config)
+              return True
+
+          for item in all_working:
+              add(item)
+
+          print(f"Selected all unique working servers: {len(selected)}")
+
+          if any(item.get("port") != 80 for item in selected):
+              raise SystemExit("Internal error: non-80 candidate reached final selection.")
+
+          hosts = [x["host"] for x in selected]
+          if len(hosts) != len(set(hosts)):
+              raise SystemExit("Internal error: duplicate host detected in final selection.")
+
+          counters = {}
+          output = []
+          for item in selected:
+              country = item.get("countryCode","xx").lower()
+              counters[country] = counters.get(country,0)+1
+              country_name = COUNTRY_NAMES.get(country,country.upper())
+              output.append({
+                  "name":f"{country_name} {counters[country]}",
+                  "config":item["config"],
+                  "countryCode":country
+              })
+
+          if not output:
+              raise SystemExit("No verified working port-80 servers found. Existing services.json left unchanged.")
+
+          tmp = OUTPUT + ".tmp"
+          with open(tmp,"w",encoding="utf-8") as f:
+              json.dump(output,f,ensure_ascii=False,indent=2)
+              f.write("\n")
+          os.replace(tmp,OUTPUT)
+
+          print(f"Old verified entries retained: {len(working_old)}")
+          print(f"New verified entries added: {len(working_new)}")
+          print(f"Final verified unique-host servers: {len(output)}")
+          print("Final protocol distribution:")
+          for protocol in ("vless", "trojan", "ss", "hysteria2"):
+              count = sum(1 for x in selected if x["protocol"] == protocol)
+              print(f"  {protocol}: {count}")
+          print("Final transport distribution:")
+          for transport in TRANSPORTS:
+              count = sum(1 for x in selected if x["transport"] == transport)
+              print(f"  {transport}: {count}")
+          PY
+
+      - name: Validate final services.json (PORT 80 ONLY)
+        if: steps.interval.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, ipaddress, json
+          from urllib.parse import urlsplit
+
+          with open("services.json",encoding="utf-8") as f:
+              data = json.load(f)
+
+          if not isinstance(data,list) or not data:
+              raise SystemExit("services.json must be a non-empty JSON array.")
+
+          hosts = set()
+          configs = set()
+
+          for index,item in enumerate(data):
+              if not isinstance(item,dict) or not item.get("config"):
+                  raise SystemExit(f"Invalid entry at index {index}.")
+
+              config = item["config"]
+              if config in configs:
+                  raise SystemExit(f"Duplicate config at index {index}.")
+              configs.add(config)
+
+              scheme = config.split("://",1)[0].lower()
+
+              if scheme == "ss":
+                  body = config[5:].split("#",1)[0].partition("?")[0]
+                  parsed = urlsplit(config)
+
+                  try:
+                      if parsed.hostname and parsed.port:
+                          host, port = parsed.hostname, parsed.port
+                      else:
+                          if "@" in parsed.netloc:
+                              hostport = parsed.netloc.rsplit("@",1)[1]
+                          else:
+                              encoded = body.rstrip("/")
+                              encoded = encoded.replace("-", "+").replace("_", "/")
+                              encoded += "=" * (-len(encoded) % 4)
+                              decoded = base64.b64decode(encoded).decode("utf-8", errors="ignore")
+                              if "@" not in decoded:
+                                  raise SystemExit(f"Invalid Shadowsocks entry {index}.")
+                              hostport = decoded.rsplit("@",1)[1]
+
+                          endpoint = urlsplit("dummy://" + hostport)
+                          host, port = endpoint.hostname, endpoint.port
+                  except Exception as e:
+                      raise SystemExit(f"Could not parse Shadowsocks entry {index}: {e}")
+              else:
+                  parsed = urlsplit(config)
+                  host, port = parsed.hostname, parsed.port
+
+              if not host:
+                  raise SystemExit(f"Could not determine server host for entry {index}.")
+
+              if port != 80:
+                  raise SystemExit(
+                      f"Invalid port at index {index}: {port}. Only port 80 is allowed."
+                  )
+
+              host = host.strip("[]").rstrip(".").lower()
+              try:
+                  normalized = str(ipaddress.ip_address(host))
+              except ValueError:
+                  normalized = host
+
+              if normalized in hosts:
+                  raise SystemExit(f"Duplicate server host/IP detected: {normalized}")
+              hosts.add(normalized)
+
+          print(f"Validated {len(data)} entries: all use port 80, with unique configs and hosts.")
+          PY
+
+      - name: Record successful update time
+        if: steps.interval.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .github
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/server-update-last-success.txt
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > last-updated.txt
+
+      - name: Commit changes
+        if: steps.interval.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add services.json last-updated.txt .github/server-update-last-success.txt
+          if git diff --cached --quiet; then
+            echo "No changes detected."
+            exit 0
           fi
+          git commit -m "Update mixed VPN servers"
 
-          # release keystore: from secrets, otherwise a throw-away one
-          if [ "$VARIANT" = "release" ]; then
-            if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${STORE_PASSWORD_SECRET:-}" ] && [ -n "${KEY_PASSWORD_SECRET:-}" ]; then
-              echo "$KEYSTORE_BASE64" | base64 -d > "$ROOT/my-upload-key.jks"
-              echo "STORE_PASSWORD=$STORE_PASSWORD_SECRET" >> "$GITHUB_ENV"
-              echo "KEY_PASSWORD=$KEY_PASSWORD_SECRET" >> "$GITHUB_ENV"
-              echo "SIGNING_NOTE=Signed with your release key (secrets)." >> "$GITHUB_ENV"
+      - name: Rebase and push
+        if: steps.interval.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in {1..5}; do
+            echo "Push attempt $i..."
+            git fetch origin main
+            if git rebase origin/main; then
+              if git push origin HEAD:main; then
+                echo "Push successful. The 48-hour timestamp is now committed remotely."
+                exit 0
+              fi
             else
-              PASS=$(openssl rand -hex 16)
-              echo "::add-mask::$PASS"
-              rm -f "$ROOT/my-upload-key.jks"
-              keytool -genkeypair -keystore "$ROOT/my-upload-key.jks" -storepass "$PASS" -alias upload \
-                -keypass "$PASS" -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=SSH Plus,O=SSH Plus,C=US" >/dev/null 2>&1
-              echo "STORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
-              echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
-              echo "SIGNING_NOTE=WARNING: signed with a temporary key (no KEYSTORE_BASE64 secret). Every build has a different signature, so it cannot update a previously installed build." >> "$GITHUB_ENV"
-              echo "::warning::No release keystore secrets - using a temporary key. Add KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets for a stable signature."
+              git rebase --abort || true
             fi
-            echo "KEYSTORE_PATH=$ROOT/my-upload-key.jks" >> "$GITHUB_ENV"
-          fi
-
-          # optional: Firebase + AdMob (only exported when set, an empty value would override the defaults)
-          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
-            echo "$GOOGLE_SERVICES_JSON" > "$ROOT/app/google-services.json"
-          fi
-          [ -n "${ADMOB_APP_ID:-}" ] && echo "ORG_GRADLE_PROJECT_ADMOB_APP_ID=$ADMOB_APP_ID" >> "$GITHUB_ENV" || true
-          [ -n "${ADMOB_BANNER_ID:-}" ] && echo "ORG_GRADLE_PROJECT_ADMOB_BANNER_ID=$ADMOB_BANNER_ID" >> "$GITHUB_ENV" || true
-          [ -n "${ADMOB_INTERSTITIAL_ID:-}" ] && echo "ORG_GRADLE_PROJECT_ADMOB_INTERSTITIAL_ID=$ADMOB_INTERSTITIAL_ID" >> "$GITHUB_ENV" || true
-
-      # ------------------------------------------------------------------ 4. build
-      - name: Build APK
-        shell: bash
-        working-directory: ${{ steps.src.outputs.root }}
-        run: |
-          set -euo pipefail
-          TASK="assemble$(tr '[:lower:]' '[:upper:]' <<< "${VARIANT:0:1}")${VARIANT:1}"
-          echo "Running: gradle $TASK"
-          gradle "$TASK" --stacktrace
-
-      - name: Collect the APK
-        id: apk
-        shell: bash
-        env:
-          ROOT: ${{ steps.src.outputs.root }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          shopt -s nullglob
-          files=("$ROOT"/app/build/outputs/apk/"$VARIANT"/*.apk)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No APK was produced in app/build/outputs/apk/$VARIANT"
-            exit 1
-          fi
-          for f in "${files[@]}"; do
-            cp "$f" "$GITHUB_WORKSPACE/out/SSH-Plus-$VARIANT.apk"
+            echo "Push failed. Retrying..."
+            sleep 5
           done
-          {
-            echo "### SSH Plus APK ($VARIANT)"
-            echo ""
-            echo "${SIGNING_NOTE:-Debug build signed with the debug key.}"
-            echo ""
-            echo '```'
-            (cd "$GITHUB_WORKSPACE/out" && ls -l *.apk && sha256sum *.apk)
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SSH-Plus-${{ env.VARIANT }}-apk
-          path: out/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Publish GitHub Release (optional)
-        if: ${{ inputs.create_release }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: SSH Plus build #${{ github.run_number }}
-          files: out/*.apk
-
-      - name: Upload build reports (on failure)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-reports
-          path: |
-            ${{ steps.src.outputs.root }}/app/build/reports/**
-            ${{ steps.src.outputs.root }}/build/reports/**
-          if-no-files-found: ignore
-          retention-days: 7
+          echo "Failed to push after 5 attempts."
+          exit 1
