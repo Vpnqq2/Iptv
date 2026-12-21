@@ -179,3 +179,8 @@ html.theme-anim *{transition:background-color .35s,color .35s,border-color .35s!
 .ad-slot.off{display:none}
 .doc-top nav{align-items:center}
 .nav-icon .nav-svg{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+.faq details{border-top:1px solid var(--line);padding:12px 0}.faq details:first-of-type{margin-top:8px}.faq summary{cursor:pointer;font:600 14px Manrope;list-style:none;display:flex;justify-content:space-between;gap:12px}.faq summary::after{content:"+";color:#2877d5;font-size:18px;line-height:1;transition:transform .25s}.faq details[open] summary::after{transform:rotate(45deg)}.faq details p{margin:10px 0 0!important}
+.doc code{background:rgba(120,140,170,.16);padding:2px 6px;border-radius:4px;font-size:13px}
+:root[data-theme="dark"] .faq details{border-color:#1f2c44}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .faq details{border-color:#1f2c44}}
