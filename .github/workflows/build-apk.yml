@@ -645,7 +645,8 @@ jobs:
               output.append({
                   "name":f"{country_name} {counters[country]}",
                   "config":item["config"],
-                  "countryCode":country
+                  "countryCode":country,
+                  "latency":item["latency"]
               })
 
           if not output:
@@ -696,6 +697,29 @@ jobs:
           print(f"Validated {len(data)} entries: non-empty JSON and unique configs.")
           PY
 
+      - name: Build subscription files
+        if: steps.interval.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, json, os
+          data = json.load(open("services.json", encoding="utf-8"))
+          os.makedirs("sub", exist_ok=True)
+          groups = {"all": [], "vless": [], "trojan": [], "ss": [], "hysteria2": []}
+          for x in data:
+              c = x["config"]
+              s = c.split("://", 1)[0].lower()
+              s = "hysteria2" if s == "hy2" else s
+              groups["all"].append(c)
+              if s in groups:
+                  groups[s].append(c)
+          for name, items in groups.items():
+              raw = "\n".join(items) + "\n"
+              open(f"sub/{name}.txt", "w").write(base64.b64encode(raw.encode()).decode())
+              print(name, len(items))
+          PY
+
       - name: Record successful update time
         if: steps.interval.outputs.should_run == 'true'
         shell: bash
@@ -711,7 +735,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add services.json .github/server-update-last-success.txt
+          git add services.json sub .github/server-update-last-success.txt
           if git diff --cached --quiet; then
             echo "No changes detected."
             exit 0
