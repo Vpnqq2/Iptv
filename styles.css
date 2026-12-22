@@ -184,3 +184,32 @@ html.theme-anim *{transition:background-color .35s,color .35s,border-color .35s!
 .doc code{background:rgba(120,140,170,.16);padding:2px 6px;border-radius:4px;font-size:13px}
 :root[data-theme="dark"] .faq details{border-color:#1f2c44}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .faq details{border-color:#1f2c44}}
+
+/* Features */
+.server-actions{flex-wrap:wrap;justify-content:flex-end}
+.icon-btn{width:32px;height:32px;display:inline-grid;place-items:center;border:1px solid var(--line);background:#fff;color:#6b7b91;border-radius:7px;cursor:pointer;padding:0;transition:transform .2s,color .2s,border-color .2s,background .2s}
+.icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.icon-btn:hover{color:#2877d5;border-color:#9ec1ec;transform:translateY(-2px)}
+.icon-btn.fav.on{color:#e6a817;border-color:#f0cf7a}.icon-btn.fav.on svg{fill:#f4c04a}
+.ping{font-weight:700}.ping.good{color:#17865c}.ping.mid{color:#c98a0b}.ping.bad{color:#d1493f}
+#favToggle.on{background:#fff4d6;border-color:#f0cf7a;color:#8a6200}
+.modal{position:fixed;inset:0;background:rgba(8,14,26,.6);display:grid;place-items:center;z-index:90;opacity:0;pointer-events:none;transition:opacity .25s}.modal.show{opacity:1;pointer-events:auto}
+.modal-box{background:#fff;color:#172235;border-radius:14px;padding:22px;text-align:center;width:min(320px,88vw);transform:scale(.94);transition:transform .25s}.modal.show .modal-box{transform:none}
+.modal-box h3{margin:0 0 12px;font:700 15px Manrope}.modal-box img{display:block;margin:0 auto 10px;width:240px;height:240px;max-width:100%;image-rendering:pixelated;border:6px solid #fff;border-radius:6px}.modal-box p{font-size:12px;color:#6b7b91;margin:0 0 14px}
+.sub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:14px}.sub-row{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:7px;padding:9px 12px;font-size:13px;font-weight:600}
+.lang-link{font:700 12px 'DM Sans',sans-serif;color:#2877d5;text-decoration:none;padding:6px 11px;border:1px solid var(--line);border-radius:20px;margin-right:8px;transition:background .2s}.lang-link:hover{background:rgba(40,119,213,.08)}
+:root[data-theme="dark"] .icon-btn,:root[data-theme="dark"] .sub-row{background:#111b2e;border-color:#26364f;color:#9fb0c7}
+:root[data-theme="dark"] .icon-btn:hover{color:#7db6f2;border-color:#4a8bd0}:root[data-theme="dark"] .lang-link{border-color:#26364f;color:#7db6f2}
+:root[data-theme="dark"] #favToggle.on{background:#3a2f12;border-color:#7a5f1d;color:#f4c04a}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .icon-btn,:root:not([data-theme="light"]) .sub-row{background:#111b2e;border-color:#26364f;color:#9fb0c7}:root:not([data-theme="light"]) .lang-link{border-color:#26364f;color:#7db6f2}}
+
+/* RTL / Arabic */
+[dir=rtl] *{letter-spacing:0!important;text-transform:none!important}
+[dir=rtl] body,[dir=rtl] button,[dir=rtl] input,[dir=rtl] select,[dir=rtl] .doc h1,[dir=rtl] .doc h2,[dir=rtl] .info-block h2,[dir=rtl] h1,[dir=rtl] h2,[dir=rtl] h3{font-family:'Tajawal','DM Sans',sans-serif}
+[dir=rtl] .sidebar{inset:0 0 0 auto}[dir=rtl] .main-content{margin-left:0;margin-right:250px}
+[dir=rtl] .nav-count{margin-left:0;margin-right:auto}[dir=rtl] .nav-link.active{box-shadow:inset -2px 0 #39b8d4;animation:none}
+[dir=rtl] .hero-banner .hero-content{direction:rtl;text-align:right;margin-left:0}[dir=rtl] .hero-banner{direction:ltr}
+[dir=rtl] .protocol-card,[dir=rtl] .consent,[dir=rtl] .about-panel{text-align:right}
+[dir=rtl] .lang-link{margin-right:0;margin-left:8px}[dir=rtl] .doc ol,[dir=rtl] .doc ul{padding-left:0;padding-right:22px}
+[dir=rtl] .faq summary{text-align:right}[dir=rtl] .mobile-topbar .live-dot{margin-left:0!important;margin-right:12px}
+[dir=rtl] .mobile-topbar .theme-toggle{margin-left:0}
+@media(max-width:760px){[dir=rtl] .sidebar{transform:translateX(100%);box-shadow:-10px 0 35px rgba(0,0,0,.18)}[dir=rtl] .sidebar.open{transform:none}[dir=rtl] .main-content{margin-right:0}[dir=rtl] .mobile-topbar .theme-toggle{margin-right:auto}}
